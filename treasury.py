@@ -3,19 +3,19 @@
 # Filename: treasury.py
 # Author: Albert Feghaly
 # Copyright: Intellart, 2024
-# Published: 2024.02.12
+# Published: 2024.12.31
 # Description: PubWeave treasury smart contract.
-# Version: 2
+# Version: 3
 
 from hebi.prelude import *
 
 
 @dataclass
 class Treasury(PlutusData):
-    price_cap: int  # Maximum amount in lovelace allowed to be withdrawn per address
-    max_utxo: int  # Maximum number of utxos allowed to be consumed
-    master: PubKeyHash  # Master key address that has the power to sign off transactions
-    root: PubKeyHash  # Secure cold-storage emergency key address used for overriding all checks
+    price_cap: int      # Maximum lovelace amount of all UTxOs excluding signatories
+    max_utxo: int       # Maximum treasury UTxO counts allowed to be consumed
+    master: PubKeyHash  # Master key address that can sign transactions
+    root: PubKeyHash    # Secure key address with the power to override all checks
 
 
 @dataclass
@@ -33,13 +33,14 @@ class Override(PlutusData):
 SpendingOption = Union[Pay, Override]
 
 
-def check_price_cap(txouts: List[TxOut], max_price: int) -> None:
-    assert all(
+def check_price_cap(txouts: List[TxOut], max_price: int, signatory: PubKeyHash) -> None:
+    assert sum(
         [
-            txo.value.get(b"", {b"": 0}).get(b"", 0) <= max_price
+            txo.value.get(b"", {b"": 0}).get(b"", 0)
             for txo in txouts
+            if txo.address.payment_credential.credential_hash != signatory
         ]
-    ), "[PubWeave] ERROR: Payment value per UTxO exceeds maximum ADA allowed"
+    ) <= max_price, "[PubWeave] ERROR: Total output amount exceeds maximum allowed"
 
 
 def check_max_utxo_spent(txins: List[TxInInfo], addr: Address, max_utxo: int) -> None:
@@ -52,8 +53,9 @@ def check_max_utxo_spent(txins: List[TxInInfo], addr: Address, max_utxo: int) ->
     assert count <= max_utxo, "[PubWeave] ERROR: Number of input UTxOs exceeds maximum allowed"
 
 
-def check_signed(signatories: List[PubKeyHash], addr: PubKeyHash) -> None:
-    assert addr in signatories, "[PubWeave] ERROR: Required address did not sign transaction"
+def check_signatory(signatories: List[PubKeyHash], addr: PubKeyHash) -> None:
+    assert addr in signatories, "[PubWeave] ERROR: Missing required signatory"
+    assert len(signatories) == 1, "[PubWeave] ERROR: Cannot have more than 1 signatory"
 
 
 def validator(datum: Treasury, redeemer: SpendingOption, context: ScriptContext) -> None:
@@ -61,12 +63,12 @@ def validator(datum: Treasury, redeemer: SpendingOption, context: ScriptContext)
     tx_info = context.tx_info
     if isinstance(purpose, Spending):
         if isinstance(redeemer, Pay):
-            check_signed(tx_info.signatories, datum.master)
-            check_price_cap(tx_info.outputs, datum.price_cap)
+            check_signatory(tx_info.signatories, datum.master)
+            check_price_cap(tx_info.outputs, datum.price_cap, tx_info.signatories[0])
             own_addr = resolve_spent_utxo(tx_info.inputs, purpose).address
             check_max_utxo_spent(tx_info.inputs, own_addr, datum.max_utxo)
         elif isinstance(redeemer, Override):
-            check_signed(tx_info.signatories, datum.root)
+            check_signatory(tx_info.signatories, datum.root)
         else:
             assert False, "[PubWeave] ERROR: Wrong redeemer given"
     else:
