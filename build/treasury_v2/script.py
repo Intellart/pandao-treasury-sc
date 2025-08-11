@@ -1,5 +1,12 @@
 #!/usr/bin/env python
 
+# Filename: treasury.py
+# Author: Albert Feghaly
+# Copyright: Intellart, 2024
+# Published: 2024.02.12
+# Description: PubWeave treasury smart contract.
+# Version: 2
+
 from hebi.prelude import *
 
 
